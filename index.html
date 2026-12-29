@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON 工坊 · 格式化 / 校验 / 树视图</title>
+<style>
+  :root{
+    --bg:#040807;
+    --ink:#9ef0c4;
+    --dim:#3f6b58;
+    --line:#12241d;
+    --panel:#07100d;
+    --err:#ff6b81;
+    --warn:#ffd166;
+    --str:#8ff0b5;
+    --num:#ffd166;
+    --bool:#93b8ff;
+    --null:#78938a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;height:100%}
+  body{
+    background:var(--bg);color:var(--ink);
+    font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Noto Sans Mono",monospace;
+    font-size:13px;
+    background-image:repeating-linear-gradient(0deg,rgba(158,240,196,.022) 0 1px,transparent 1px 3px);
+    min-height:100vh;
+    display:flex;flex-direction:column;
+  }
+  .shell{max-width:1240px;margin:0 auto;padding:16px 18px 20px;width:100%;flex:1;display:flex;flex-direction:column;min-height:0}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex:none}
+  .back{
+    display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--dim);
+    border:1px solid var(--line);padding:6px 12px;border-radius:6px;font-size:12px;
+    transition:transform .15s,color .15s,border-color .15s;
+  }
+  .back:hover{color:var(--ink);border-color:#25543f}
+  .back:active{transform:scale(.94)}
+  .brand{font-size:12px;letter-spacing:.18em;color:var(--dim);white-space:nowrap}
+  @media(max-width:720px){.top .brand + .brand{display:none}}
+  .brand b{color:var(--ink)}
+
+  .toolbar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;flex:none}
+  button{
+    font:inherit;font-size:12px;color:var(--ink);background:#0a1612;border:1px solid var(--line);
+    padding:7px 12px;border-radius:5px;cursor:pointer;transition:transform .12s,background .15s,border-color .15s;
+  }
+  button:hover{background:#0f2019;border-color:#25543f}
+  button:active{transform:scale(.94)}
+  button.hot{background:#123a2a;border-color:#2e6f52;color:#d6ffe9}
+  button.hot:hover{background:#17553c}
+  button.ghost{background:transparent;color:var(--dim)}
+  .sep{flex:1}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:420px}
+  @media(max-width:880px){.cols{grid-template-columns:1fr;min-height:0}}
+
+  .pane{border:1px solid var(--line);background:var(--panel);border-radius:8px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .pane-head{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:7px 11px;border-bottom:1px solid var(--line);color:var(--dim);font-size:11px;letter-spacing:.1em;flex:none;
+  }
+  .pane-head .stat{color:var(--dim);letter-spacing:0}
+  textarea{
+    flex:1;width:100%;border:0;outline:none;resize:none;background:transparent;color:var(--ink);
+    font:inherit;font-size:12.5px;line-height:1.65;padding:12px;min-height:300px;tab-size:2;
+  }
+  textarea::placeholder{color:#2b4a3e}
+  .tree{flex:1;overflow:auto;padding:10px 12px;min-height:300px;line-height:1.6}
+  .status{
+    flex:none;border-top:1px solid var(--line);padding:7px 11px;font-size:11.5px;color:var(--dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .status.ok{color:#7fe0ae}
+  .status.bad{color:var(--err)}
+
+  .node{position:relative}
+  .row{display:flex;align-items:flex-start;gap:0;border-radius:4px;padding:1px 4px;cursor:default;white-space:pre-wrap;word-break:break-all}
+  .row.clickable{cursor:pointer}
+  .row.clickable:hover{background:rgba(158,240,196,.06)}
+  .arrow{width:12px;flex:none;color:var(--dim);user-select:none}
+  .key{color:#7fb6a0}
+  .colon{color:var(--dim);margin-right:4px}
+  .str{color:var(--str)}
+  .num{color:var(--num)}
+  .bool{color:var(--bool)}
+  .null{color:var(--null);font-style:italic}
+  .count{color:#2f5445;margin-left:6px;font-size:11px}
+  .children{padding-left:14px;border-left:1px dotted #16342a;margin-left:6px;display:none}
+  .children.open{display:block}
+  .more{color:var(--dim);padding-left:18px}
+  .empty{color:#2f5445;padding:24px 4px;line-height:1.9}
+  .hintbar{flex:none;margin-top:8px;color:#2f5445;font-size:11px;display:flex;gap:14px;flex-wrap:wrap}
+  .toast{
+    position:fixed;right:18px;bottom:18px;background:#123a2a;color:#d6ffe9;border:1px solid #2e6f52;
+    padding:8px 14px;border-radius:6px;font-size:12px;opacity:0;transform:translateY(8px);
+    transition:opacity .18s,transform .18s;pointer-events:none;
+  }
+  .toast.show{opacity:1;transform:translateY(0)}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="top">
+    <div class="brand"><b>JSON</b> 工坊 / offline</div>
+    <div class="brand">NO SERVER · 数据不出本机</div>
+  </div>
+
+  <div class="toolbar">
+    <button class="hot" id="fmt2">格式化 2 空格</button>
+    <button id="fmt4">4 空格</button>
+    <button id="fmtTab">Tab 缩进</button>
+    <button id="minify">压缩单行</button>
+    <button id="sortKeys">键名排序</button>
+    <button id="copyBtn">复制</button>
+    <button id="downloadBtn">下载 .json</button>
+    <span class="sep"></span>
+    <button class="ghost" id="sampleBtn">示例</button>
+    <button class="ghost" id="clearBtn">清空</button>
+  </div>
+
+  <div class="cols">
+    <div class="pane">
+      <div class="pane-head"><span>INPUT.JSON</span><span class="stat" id="sizeStat">0 B</span></div>
+      <textarea id="input" spellcheck="false" placeholder="粘贴 JSON 到这里，或点上方「示例」..."></textarea>
+      <div class="status" id="status">等待输入 · Ctrl/⌘ + Enter 格式化</div>
+    </div>
+    <div class="pane">
+      <div class="pane-head"><span>TREE VIEW</span><span class="stat" id="treeStat">—</span></div>
+      <div class="tree" id="tree"><div class="empty">解析成功后<br>这里会显示可折叠的结构树</div></div>
+    </div>
+  </div>
+
+  <div class="hintbar">
+    <span>· 校验失败会给出出错的行号与列号</span>
+    <span>· 全程本地计算，数据不上传</span>
+    <span>· 大数组只展开前 300 项，防止卡顿</span>
+  </div>
+</div>
+<div class="toast" id="toast">已复制</div>
+
+<script>
+(function(){
+  "use strict";
+  var input=document.getElementById('input');
+  var statusEl=document.getElementById('status');
+  var treeEl=document.getElementById('tree');
+  var sizeStat=document.getElementById('sizeStat');
+  var treeStat=document.getElementById('treeStat');
+  var toast=document.getElementById('toast');
+
+  var SAMPLE = {
+    project:"q2.tools",
+    version:"1.0.0",
+    build:{tool:"rollup",target:"es2020",minify:true},
+    pages:["contrast","json","pomodoro","image","markdown"],
+    limits:{single_file_kb:512,external_deps:0,offline:true},
+    deploy:{host:"github-pages",branch:"main",root:"/"},
+    maintainer:{name:"you",since:2026,archived:false,note:null}
+  };
+
+  function bytes(str){
+    return new Blob([str]).size;
+  }
+  function human(n){
+    if(n<1024) return n+' B';
+    if(n<1024*1024) return (n/1024).toFixed(1)+' KB';
+    return (n/1048576).toFixed(2)+' MB';
+  }
+  function showToast(msg){
+    toast.textContent=msg; toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t=setTimeout(function(){toast.classList.remove('show');},1400);
+  }
+  function setStatus(text, cls){
+    statusEl.textContent=text;
+    statusEl.className='status'+(cls?' '+cls:'');
+  }
+  function posToLineCol(text, pos){
+    var line=1,col=1;
+    for(var i=0;i<pos && i<text.length;i++){
+      if(text[i]==='\n'){line++;col=1;} else col++;
+    }
+    return {line:line,col:col};
+  }
+
+  function handleError(err, text){
+    var msg=err.message||'解析失败';
+    var m=msg.match(/position\s+(\d+)/i);
+    if(m){
+      var p=posToLineCol(text, parseInt(m[1],10));
+      setStatus('✗ 第 '+p.line+' 行，第 '+p.col+' 列：'+msg, 'bad');
+    } else {
+      setStatus('✗ '+msg, 'bad');
+    }
+    return null;
+  }
+
+  function parse(){
+    var text=input.value.trim();
+    if(!text){setStatus('内容为空',''); treeEl.innerHTML='<div class="empty">解析成功后<br>这里会显示可折叠的结构树</div>'; treeStat.textContent='—'; return undefined;}
+    try{
+      return {data:JSON.parse(text), text:text};
+    }catch(e){
+      handleError(e,text);
+      treeEl.innerHTML='<div class="empty" style="color:#4a2a30">JSON 语法错误<br>修正后再试一次</div>';
+      treeStat.textContent='解析失败';
+      return null;
+    }
+  }
+
+  function countNodes(v){
+    if(v===null) return 1;
+    var t=typeof v;
+    if(t==='object'){
+      var n=1;
+      if(Array.isArray(v)){for(var i=0;i<v.length;i++) n+=countNodes(v[i]);}
+      else{for(var k in v){if(Object.prototype.hasOwnProperty.call(v,k)) n+=countNodes(v[k]);}}
+      return n;
+    }
+    return 1;
+  }
+  function depthOf(v){
+    if(v===null||typeof v!=='object') return 0;
+    var d=0;
+    var iter = Array.isArray(v)? v : Object.keys(v).map(function(k){return v[k];});
+    for(var i=0;i<iter.length;i++){
+      var c=depthOf(iter[i]);
+      if(c>d) d=c;
+    }
+    return d+1;
+  }
+  function summarize(v){
+    if(Array.isArray(v)) return '[' + v.length + ']';
+    return '{' + Object.keys(v).length + '}';
+  }
+
+  var NODE_LIMIT=300;
+  function makeValueSpan(v){
+    var s=document.createElement('span');
+    if(v===null){s.className='null'; s.textContent='null';}
+    else if(typeof v==='string'){s.className='str'; s.textContent=JSON.stringify(v);}
+    else if(typeof v==='number'){s.className='num'; s.textContent=String(v);}
+    else if(typeof v==='boolean'){s.className='bool'; s.textContent=String(v);}
+    else {s.textContent=String(v);}
+    return s;
+  }
+
+  function buildNode(key, value){
+    var wrap=document.createElement('div');
+    wrap.className='node';
+    var row=document.createElement('div');
+    row.className='row';
+    var isObj = value!==null && typeof value==='object';
+    var arrow=document.createElement('span');
+    arrow.className='arrow';
+    row.appendChild(arrow);
+
+    if(key!==null){
+      var k=document.createElement('span');
+      k.className='key';
+      k.textContent = typeof key==='number' ? key : '"'+key+'"';
+      row.appendChild(k);
+      var colon=document.createElement('span');
+      colon.className='colon';
+      colon.textContent=':';
+      row.appendChild(colon);
+    }
+
+    if(!isObj){
+      row.appendChild(makeValueSpan(value));
+      wrap.appendChild(row);
+      return wrap;
+    }
+
+    var cnt=document.createElement('span');
+    cnt.className='count';
+    cnt.textContent=summarize(value);
+    row.appendChild(cnt);
+    row.classList.add('clickable');
+    arrow.textContent='▸';
+    wrap.appendChild(row);
+
+    var children=document.createElement('div');
+    children.className='children';
+    var entries = Array.isArray(value)
+      ? value.slice(0,NODE_LIMIT).map(function(v,i){return [i,v];})
+      : Object.keys(value).slice(0,NODE_LIMIT).map(function(k){return [k,value[k]];});
+
+    entries.forEach(function(pair){
+      children.appendChild(buildNode(pair[0],pair[1]));
+    });
+
+    var total = Array.isArray(value)? value.length : Object.keys(value).length;
+    if(total>NODE_LIMIT){
+      var more=document.createElement('div');
+      more.className='more';
+      more.textContent='… 还有 '+(total-NODE_LIMIT)+' 项未展开';
+      children.appendChild(more);
+    }
+
+    // 顶层深度 ≤2 时默认展开
+    var opened = false;
+    if(!Array.isArray(value)&&total>0) opened=true;
+
+    wrap.appendChild(children);
+    if(opened){
+      children.classList.add('open');
+      arrow.textContent='▾';
+    }
+
+    row.addEventListener('click',function(){
+      var isOpen=children.classList.toggle('open');
+      arrow.textContent=isOpen?'▾':'▸';
+    });
+    return wrap;
+  }
+
+  function renderTree(data){
+    treeEl.innerHTML='';
+    treeEl.appendChild(buildNode(null,data));
+    treeStat.textContent='节点 '+countNodes(data)+' · 深度 '+depthOf(data);
+  }
+
+  function doParseAndRender(){
+    var res=parse();
+    if(!res) return null;
+    renderTree(res.data);
+    setStatus('✓ 解析成功 · '+human(bytes(res.text))+' · 节点 '+countNodes(res.data),'ok');
+    return res.data;
+  }
+
+  function transform(fn){
+    var res=parse();
+    if(!res) return;
+    var out;
+    try{ out=fn(res.data);}catch(e){ setStatus('✗ 处理失败：'+e.message,'bad'); return; }
+    input.value=out;
+    updateSize();
+    doParseAndRender();
+  }
+
+  function updateSize(){
+    var b=bytes(input.value);
+    sizeStat.textContent=human(b);
+  }
+
+  function copy(text){
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){showToast('已复制 '+human(bytes(text)));},fb);
+    } else fb();
+    function fb(){
+      input.select();
+      try{document.execCommand('copy'); showToast('已复制 '+human(bytes(text)));}catch(e){showToast('复制失败，请手动选中');}
+    }
+  }
+
+  document.getElementById('fmt2').addEventListener('click',function(){
+    transform(function(d){return JSON.stringify(d,null,2);});
+  });
+  document.getElementById('fmt4').addEventListener('click',function(){
+    transform(function(d){return JSON.stringify(d,null,4);});
+  });
+  document.getElementById('fmtTab').addEventListener('click',function(){
+    transform(function(d){return JSON.stringify(d,null,'\t');});
+  });
+  document.getElementById('minify').addEventListener('click',function(){
+    transform(function(d){return JSON.stringify(d);});
+  });
+  document.getElementById('sortKeys').addEventListener('click',function(){
+    transform(function(d){
+      function walk(v){
+        if(Array.isArray(v)) return v.map(walk);
+        if(v!==null&&typeof v==='object'){
+          var o={};
+          Object.keys(v).sort().forEach(function(k){o[k]=walk(v[k]);});
+          return o;
+        }
+        return v;
+      }
+      return JSON.stringify(walk(d),null,2);
+    });
+  });
+  document.getElementById('copyBtn').addEventListener('click',function(){copy(input.value);});
+  document.getElementById('downloadBtn').addEventListener('click',function(){
+    var res=parse(); if(!res) return;
+    var blob=new Blob([input.value],{type:'application/json'});
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='data-'+Date.now()+'.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){URL.revokeObjectURL(a.href);},3000);
+    showToast('已下载');
+  });
+  document.getElementById('sampleBtn').addEventListener('click',function(){
+    input.value=JSON.stringify(SAMPLE,null,2);
+    updateSize(); doParseAndRender();
+  });
+  document.getElementById('clearBtn').addEventListener('click',function(){
+    input.value=''; updateSize();
+    setStatus('已清空 · 等待输入','');
+    treeEl.innerHTML='<div class="empty">解析成功后<br>这里会显示可折叠的结构树</div>';
+    treeStat.textContent='—';
+  });
+
+  input.addEventListener('input',function(){
+    updateSize();
+    if(!input.value.trim()) return;
+    // 输入时轻量校验（不做树重建，避免大文件卡顿）
+    try{ JSON.parse(input.value.trim()); setStatus('✓ 语法通过 · 按「格式化」整理缩进','ok'); }
+    catch(e){
+      var msg=e.message||'';
+      var m=msg.match(/position\s+(\d+)/i);
+      if(m){
+        var p=posToLineCol(input.value,parseInt(m[1],10));
+        setStatus('✗ 第 '+p.line+' 行，第 '+p.col+' 列有语法问题','bad');
+      } else setStatus('✗ 语法有误','bad');
+    }
+  });
+  input.addEventListener('keydown',function(e){
+    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){
+      e.preventDefault();
+      document.getElementById('fmt2').click();
+    }
+  });
+
+  updateSize();
+})();
+</script>
+</body>
+</html>
